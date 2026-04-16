@@ -1,4 +1,4 @@
-// Edit this comment to trigger HMR: v2
+// Edit this comment to trigger HMR: v4
 
 export default async function Page() {
   const res = await fetch("http://localhost:3001/api/test", {
