@@ -36,6 +36,15 @@ npm run dev
 
 `traceparent` is present on the first request after `next dev` cold start, but disappears after any HMR event and never comes back until the dev server is restarted.
 
+## Affected versions
+
+| Version | Branch | Cold Start | After HMR | Bug Present? |
+|---|---|---|---|---|
+| Next.js 16.2.3 | `main` | traceparent present | traceparent MISSING | Yes |
+| Next.js 16.1.7 | `test/next-16.1` | traceparent present | traceparent MISSING | Yes |
+| Next.js 16.0.11 | `test/next-16.0` | traceparent present | traceparent MISSING | Yes |
+| Next.js 15.5.15 | `test/next-15.5` | traceparent present | traceparent MISSING | Yes |
+
 ## Root cause
 
 In `packages/next/src/server/lib/router-server.ts`, `originalFetch` is captured **before** `@vercel/otel` instruments `globalThis.fetch`:
@@ -66,6 +75,49 @@ After HMR:
 5. patchFetch()             → wraps raw fetch with Next.js cache layer
    Call chain: user code → Next.js → real fetch  ❌  (OTel wrapper lost)
 ```
+
+## Relevant Next.js commits
+
+Two Next.js commits matter here:
+
+### 1. Regression introduced: `15aeb92efb`
+
+**Date:** August 20, 2024
+**Commit:** `15aeb92efb` — `misc: tweak fetch patch restoration timing during HMR to allow for userland fetch patching (#68193)`
+
+What it changed:
+
+- Added `originalFetch = globalThis.fetch` in `router-server.ts`
+- Added `resetFetch()` in `router-server.ts` that restores `globalThis.fetch = originalFetch`
+- Added HMR-time `resetFetch()` calls in the dev hot reloaders
+
+Why it matters:
+
+- This is the commit that introduced the bug mechanism
+- `originalFetch` is captured too early, before `@vercel/otel` wraps fetch
+- After any HMR event, `resetFetch()` restores the pre-OTel fetch and strips the OTel wrapper permanently until restart
+
+### 2. Bug became easier to hit in App Router dev: `0f867bb219`
+
+**Date:** March 16, 2026
+**Commit:** `0f867bb219` — `Turbopack: Enable server HMR by default for app pages (#91476)`
+
+What it changed:
+
+- Enabled `serverFastRefresh` by default for Turbopack app pages
+- Replaced the old opt-in server HMR path with default-on behavior for that configuration
+
+Why it matters:
+
+- This did **not** introduce the underlying bug
+- It made the bug much easier to reproduce for App Router + Turbopack users because the `resetFetch()` path now runs by default
+- The underlying regression already existed before this commit
+
+So the timeline is:
+
+- Before `15aeb92efb`: this specific fetch-reset regression did not exist
+- After `15aeb92efb`: bug exists in dev HMR paths
+- After `0f867bb219`: App Router Turbopack users hit it more often because server HMR became default
 
 ## Suggested fix
 
